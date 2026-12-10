@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: robot-monitor
+  data:
+    mongodb:
+      uri: '${MONGODB_URI:mongodb://localhost:27017/robot-monitor}'
+server:
+  address: 127.0.0.1
+  port: ${PORT:8080}
+robot:
+  source-collection: '${ROBOT_SOURCE_COLLECTION:execucoesRobo}'
+  summary-collection: '${ROBOT_SUMMARY_COLLECTION:consolidadoDiarioRobo}'
+  checkpoint-collection: '${ROBOT_CHECKPOINT_COLLECTION:controleColetaRobo}'
+  date-field: '${ROBOT_DATE_FIELD:dataExecucao}'
+  result-field: '${ROBOT_RESULT_FIELD:resultadoProcedimento}'
+  zone: '${ROBOT_ZONE:America/Sao_Paulo}'
+  # Optional additional filter in MongoDB Extended JSON, e.g. {"robo":"meuRobo"}
+  source-filter-json: '${ROBOT_SOURCE_FILTER_JSON:}'
+  # Optional first-run backfill start (yyyy-MM-dd); blank = first day of current month.
+  initial-start-date: '${ROBOT_INITIAL_START_DATE:}'
+  # Null/missing result is explicitly counted, not silently excluded.
+  missing-result-label: '${ROBOT_MISSING_RESULT_LABEL:SEM_RESULTADO}'
