@@ -13,7 +13,7 @@ for(let day=1; day<=dayNumber; day++) {
   const counts = [65+(day*7)%25,8+(day*3)%15,5+day%7,day%4,day%3];
   for (let j=0;j<labels.length;j++) for(let k=0;k<counts[j];k++) {
     const id=`demo-${date}-${j}-${k}`;
-    ops.push({replaceOne:{filter:{_id:id},replacement:{_id:id,dataExecucao:timestamp,resultadoProcedimento:labels[j]},upsert:true}});
+    ops.push({replaceOne:{filter:{_id:id},replacement:{_id:id,dataExecucao:timestamp,resultadoProcedimento:labels[j],produto:['Fibra','Móvel'][k%2],tipoAtividade:['Instalação','Reparo'][Math.floor(k/2)%2],tipoAtendimento:['Remoto','Presencial'][Math.floor(k/4)%2]},upsert:true}});
   }
 }
 if(ops.length) demoDb.execucoesRobo.bulkWrite(ops);

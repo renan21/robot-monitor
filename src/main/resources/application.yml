@@ -20,3 +20,6 @@ robot:
   initial-start-date: '${ROBOT_INITIAL_START_DATE:}'
   # Null/missing result is explicitly counted, not silently excluded.
   missing-result-label: '${ROBOT_MISSING_RESULT_LABEL:SEM_RESULTADO}'
+  product-field: '${ROBOT_PRODUCT_FIELD:produto}'
+  activity-field: '${ROBOT_ACTIVITY_FIELD:tipoAtividade}'
+  attendance-field: '${ROBOT_ATTENDANCE_FIELD:tipoAtendimento}'

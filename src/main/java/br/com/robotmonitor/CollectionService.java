@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -43,16 +42,18 @@ public class CollectionService {
             throw new IllegalStateException("Coleção de origem não encontrada: " + properties.sourceCollection());
         }
         var source = mongo.getCollection(properties.sourceCollection());
-        var summary = mongo.getCollection(properties.summaryCollection());
-        var checkpoint = mongo.getCollection(properties.checkpointCollection());
-        summary.createIndex(Indexes.ascending("dia", "resultadoProcedimento"), new IndexOptions().unique(true));
+        var summary = mongo.getCollection(properties.dimensionalSummaryCollection());
+        var checkpoint = mongo.getCollection(properties.dimensionalCheckpointCollection());
+        summary.createIndex(Indexes.ascending("dia", "resultadoProcedimento", "produto", "tipoAtividade", "tipoAtendimento"), new IndexOptions().unique(true));
 
         // Prevent reusing a checkpoint with a different origin, filter, timezone or result mapping.
         var extraFilter = properties.sourceFilterJson() == null || properties.sourceFilterJson().isBlank()
                 ? new Document() : Document.parse(properties.sourceFilterJson());
         var identity = new Document("source", properties.sourceCollection())
-                .append("summary", properties.summaryCollection()).append("dateField", properties.dateField())
+                .append("summary", properties.dimensionalSummaryCollection()).append("dateField", properties.dateField())
                 .append("resultField", properties.resultField()).append("zone", properties.zone().getId())
+                .append("schemaVersion", 2).append("productField", properties.productField())
+                .append("activityField", properties.activityField()).append("attendanceField", properties.attendanceField())
                 .append("filter", extraFilter).append("missingResultLabel", properties.missingResultLabel());
         var state = checkpoint.find(eq("_id", CHECKPOINT_ID)).first();
         if (state != null && !identity.equals(state.get("identity"))) {
@@ -70,11 +71,14 @@ public class CollectionService {
         var dayExpression = new Document("$dateToString", new Document("format", "%Y-%m-%d")
                 .append("date", "$" + properties.dateField()).append("timezone", properties.zone().getId()));
         var resultExpression = new Document("$ifNull", List.of("$" + properties.resultField(), properties.missingResultLabel()));
-        var groupKey = new Document("dia", dayExpression).append("resultadoProcedimento", resultExpression);
+        var groupKey = new Document("dia", dayExpression).append("resultadoProcedimento", resultExpression)
+                .append("produto", dimensionExpression(properties.productField()))
+                .append("tipoAtividade", dimensionExpression(properties.activityField()))
+                .append("tipoAtendimento", dimensionExpression(properties.attendanceField()));
         var pipeline = List.of(new Document("$match", match),
                 new Document("$group", new Document("_id", groupKey).append("quantidade", new Document("$sum", 1))));
 
-        Map<String, Map<String, Long>> grouped = new HashMap<>();
+        Map<String, Map<ResultKey, Long>> grouped = new HashMap<>();
         // Complete and validate aggregation before modifying the summary.
         for (Document row : source.aggregate(pipeline).allowDiskUse(true)) {
             var key = row.get("_id", Document.class);
@@ -83,7 +87,8 @@ public class CollectionService {
                 throw new IllegalStateException("resultadoProcedimento precisa ser String. Encontrado: " + result);
             }
             grouped.computeIfAbsent(key.getString("dia"), ignored -> new HashMap<>())
-                    .put(text, ((Number) row.get("quantidade")).longValue());
+                    .put(new ResultKey(text, dimension(key, "produto"), dimension(key, "tipoAtividade"),
+                            dimension(key, "tipoAtendimento")), ((Number) row.get("quantidade")).longValue());
         }
 
         long total = 0;
@@ -92,7 +97,7 @@ public class CollectionService {
             persistDay(summary, day.toString(), counts);
             long dailyTotal = counts.values().stream().mapToLong(Long::longValue).sum();
             total += dailyTotal;
-            log.info("Dia {}: {} resultados distintos, {} execuções", day, counts.size(), dailyTotal);
+            log.info("Dia {}: {} combinações distintas, {} execuções", day, counts.size(), dailyTotal);
         }
         // Advance only after every write succeeds. If interrupted, next run recomputes the interval.
         checkpoint.updateOne(eq("_id", CHECKPOINT_ID), combine(set("ultimoDia", today.toString()),
@@ -100,17 +105,44 @@ public class CollectionService {
         log.info("Coleta concluída: {} execuções consolidadas no intervalo", total);
     }
 
-    private void persistDay(MongoCollection<Document> summary, String day, Map<String, Long> counts) {
-        for (var entry : counts.entrySet()) {
-            var filter = and(eq("dia", day), eq("resultadoProcedimento", entry.getKey()));
-            summary.updateOne(filter, combine(set("dia", day), set("resultadoProcedimento", entry.getKey()),
-                    set("quantidade", entry.getValue())), new UpdateOptions().upsert(true));
+    // Preserve missing values as BSON null, distinct from any actual string.
+    private static Document dimensionExpression(String field) {
+        return new Document("$ifNull", java.util.Arrays.asList("$" + field, null));
+    }
+
+    private static String dimension(Document row, String field) {
+        Object value = row.get(field);
+        if (value == null || value instanceof String) return (String) value;
+        throw new IllegalStateException(field + " precisa ser String ou null. Encontrado: " + value);
+    }
+
+    private record ResultKey(String resultado, String produto, String atividade, String atendimento) {
+        static ResultKey from(Document row) {
+            return new ResultKey(row.getString("resultadoProcedimento"), row.getString("produto"),
+                    row.getString("tipoAtividade"), row.getString("tipoAtendimento"));
         }
-        // Remove stale categories if data from the source changed or was deleted.
+    }
+
+    private void persistDay(MongoCollection<Document> summary, String day, Map<ResultKey, Long> counts) {
+        for (var entry : counts.entrySet()) {
+            var key = entry.getKey();
+            var filter = and(eq("dia", day), eq("resultadoProcedimento", key.resultado()),
+                    eq("produto", key.produto()), eq("tipoAtividade", key.atividade()),
+                    eq("tipoAtendimento", key.atendimento()));
+            summary.updateOne(filter, combine(set("dia", day), set("resultadoProcedimento", key.resultado()),
+                    set("produto", key.produto()), set("tipoAtividade", key.atividade()),
+                    set("tipoAtendimento", key.atendimento()), set("quantidade", entry.getValue())),
+                    new UpdateOptions().upsert(true));
+        }
+        // Compare full keys; removing by result alone would discard other dimension combinations.
         if (counts.isEmpty()) {
             summary.deleteMany(eq("dia", day));
         } else {
-            summary.deleteMany(and(eq("dia", day), nin("resultadoProcedimento", new ArrayList<>(counts.keySet()))));
+            for (Document row : summary.find(eq("dia", day))) {
+                if (!counts.containsKey(ResultKey.from(row))) {
+                    summary.deleteOne(eq("_id", row.get("_id")));
+                }
+            }
         }
     }
 }

@@ -46,16 +46,18 @@ public class DashboardController {
         var first = selected.atDay(1);
         var last = selected.equals(currentMonth) ? today : selected.atEndOfMonth();
         var rows = new ArrayList<DailyResult>();
-        for (Document row : mongo.getCollection(properties.summaryCollection())
+        for (Document row : mongo.getCollection(properties.dimensionalSummaryCollection())
                 .find(and(gte("dia", first.toString()), lte("dia", last.toString())))
                 .sort(ascending("dia", "resultadoProcedimento"))) {
             rows.add(new DailyResult(row.getString("dia"), row.getString("resultadoProcedimento"),
-                    ((Number) row.get("quantidade")).longValue()));
+                    ((Number) row.get("quantidade")).longValue(), row.getString("produto"),
+                    row.getString("tipoAtividade"), row.getString("tipoAtendimento")));
         }
         var days = first.datesUntil(last.plusDays(1)).map(LocalDate::toString).toList();
         return new Dashboard(selected.toString(), currentMonth.toString(), today.toString(), days, rows);
     }
 
-    public record DailyResult(String dia, String resultadoProcedimento, long quantidade) {}
+    public record DailyResult(String dia, String resultadoProcedimento, long quantidade,
+                              String produto, String tipoAtividade, String tipoAtendimento) {}
     public record Dashboard(String month, String currentMonth, String today, List<String> days, List<DailyResult> rows) {}
 }
